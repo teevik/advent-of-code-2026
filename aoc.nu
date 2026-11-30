@@ -1,0 +1,184 @@
+# Advent of Code helpers. Load with `use aoc.nu *`, then:
+#
+#   aoc new 9            scaffold src/bin/day09.rs and fetch its input
+#   aoc new 9 const      scaffold src/bin/day09_const.rs (a second implementation)
+#   aoc run day09        run against the real input   (-e: example, -d: debug build)
+#   aoc bench day09      time each part in-process
+#   aoc build-time day09_const
+#   aoc fetch 9          fetch input + example        (-f: refetch)
+#
+# A day can be given as `9` or as a binary name; binary names tab-complete.
+# With no argument, the most recently edited binary is used.
+
+const ROOT = path self .
+const YEAR = 2026
+# Sent with every request to adventofcode.com. Eric asks automated clients to
+# identify themselves; put a repo URL or contact address here if you like.
+const USER_AGENT = "aoc.nu personal input fetcher"
+
+def bin-dir [] { $ROOT | path join src bin }
+def bin-file [bin: string] { bin-dir | path join $"($bin).rs" }
+
+def bins [] {
+    ls (bin-dir) | where name ends-with ".rs" | get name | path parse | get stem | sort
+}
+
+def variants [] { [const fast] }
+
+def pad [day: int] { $day | fill --alignment right --character "0" --width 2 }
+
+def day-of [bin: string] {
+    $bin | parse --regex '(?<day>\d+)' | get day.0 | into int
+}
+
+# `9` -> day09, nothing -> the most recently edited binary.
+def resolve-bin [bin?: string] {
+    let bin = if $bin == null {
+        let files = ls (bin-dir) | where name ends-with ".rs"
+        if ($files | is-empty) { error make --unspanned {msg: "no days yet, run `aoc new`"} }
+        $files | sort-by modified | last | get name | path parse | get stem
+    } else if $bin =~ '^\d+$' {
+        $"day(pad ($bin | into int))"
+    } else {
+        $bin
+    }
+    if not (bin-file $bin | path exists) {
+        error make --unspanned {msg: $"no such binary: src/bin/($bin).rs"}
+    }
+    $bin
+}
+
+# The puzzle day in AoC's timezone (puzzles unlock at 05:00 UTC).
+def today [] {
+    let now = (date now) - 5hr | date to-timezone UTC
+    if ($now | format date "%Y-%m") != $"($YEAR)-12" {
+        error make --unspanned {msg: $"it is not December ($YEAR), pass a day"}
+    }
+    $now | format date "%d" | into int
+}
+
+def check-unlocked [day: int] {
+    if $day not-in 1..25 { error make --unspanned {msg: $"no such day: ($day)"} }
+    let unlock = $"($YEAR)-12-(pad $day)T05:00:00Z" | into datetime
+    if (date now) < $unlock {
+        error make --unspanned {msg: $"day ($day) unlocks ($unlock | date humanize)"}
+    }
+}
+
+def get-page [path: string, --auth] {
+    let headers = if $auth {
+        let session = ^sops decrypt --extract '["aoc_session"]' ($ROOT | path join secrets.yaml) | str trim
+        {User-Agent: $USER_AGENT, Cookie: $"session=($session)"}
+    } else {
+        {User-Agent: $USER_AGENT}
+    }
+    http get --raw --headers $headers $"https://adventofcode.com/($YEAR)/day/($path)"
+}
+
+# Path to the cached puzzle input, fetching it on first use.
+def ensure-input [day: int, --force] {
+    let file = $ROOT | path join inputs $"(pad $day).txt"
+    if $force or not ($file | path exists) {
+        check-unlocked $day
+        mkdir ($file | path dirname)
+        get-page --auth $"($day)/input" | save --force $file
+        print --stderr $"fetched ($file | path relative-to $ROOT)"
+    }
+    $file
+}
+
+# Path to the cached example: the first code block on the puzzle page. That is
+# the example on most days; when it is not, edit the file by hand.
+def ensure-example [day: int, --force] {
+    let file = $ROOT | path join inputs $"(pad $day).example.txt"
+    if $force or not ($file | path exists) {
+        check-unlocked $day
+        let blocks = get-page $"($day)" | parse --regex '(?s)<pre><code>(?<code>.*?)</code></pre>'
+        if ($blocks | is-empty) {
+            error make --unspanned {msg: $"no code block on the day ($day) page, write ($file) by hand"}
+        }
+        mkdir ($file | path dirname)
+        $blocks.code.0
+        | str replace --all --regex '<[^>]+>' ''
+        | str replace --all '&lt;' '<'
+        | str replace --all '&gt;' '>'
+        | str replace --all '&quot;' '"'
+        | str replace --all '&#39;' "'"
+        | str replace --all '&amp;' '&'
+        | save --force $file
+        print --stderr $"fetched ($file | path relative-to $ROOT)"
+    }
+    $file
+}
+
+def cargo-run [bin: string, input: string, --debug, --bench] {
+    cd $ROOT
+    let profile = if $debug { [] } else { [--release] }
+    let flags = if $bench { [--bench] } else { [] }
+    ^cargo run ...$profile --bin $bin -- ...$flags $input
+}
+
+def input-for [bin: string, --example] {
+    if $example { ensure-example (day-of $bin) } else { ensure-input (day-of $bin) }
+}
+
+# Advent of Code helpers, see the subcommands.
+export def main [] {
+    scope commands | where name starts-with "aoc " | select name description
+}
+
+# Scaffold a new day from templates/day.rs and fetch its input.
+export def "aoc new" [
+    day?: int # defaults to today's puzzle
+    variant?: string@variants # e.g. `const` -> day09_const.rs
+] {
+    let day = $day | default { today }
+    if $day not-in 1..25 { error make --unspanned {msg: $"no such day: ($day)"} }
+    let bin = if $variant == null { $"day(pad $day)" } else { $"day(pad $day)_($variant)" }
+    let file = bin-file $bin
+    if ($file | path exists) { error make --unspanned {msg: $"($bin) already exists"} }
+    cp ($ROOT | path join templates day.rs) $file
+    print $"created src/bin/($bin).rs"
+    try { ensure-input $day | ignore } catch {|err| print --stderr $"input not fetched: ($err.msg)" }
+}
+
+# Fetch and cache a day's input and example.
+export def "aoc fetch" [
+    day?: int # defaults to today's puzzle
+    --force (-f) # refetch even if cached
+] {
+    let day = $day | default { today }
+    ensure-input $day --force=$force | ignore
+    ensure-example $day --force=$force | ignore
+}
+
+# Run a day against its input.
+export def "aoc run" [
+    bin?: string@bins # e.g. `day09_const` or `9`
+    --example (-e) # use the example input
+    --debug (-d) # debug build instead of release
+] {
+    let bin = resolve-bin $bin
+    cargo-run $bin (input-for $bin --example=$example) --debug=$debug
+}
+
+# Time each part of a day in-process.
+export def "aoc bench" [
+    bin?: string@bins # e.g. `day09` or `9`
+    --example (-e) # use the example input
+] {
+    let bin = resolve-bin $bin
+    cargo-run $bin (input-for $bin --example=$example) --bench
+}
+
+# Time a from-scratch release build of one day, with dependencies already built.
+export def "aoc build-time" [
+    bin?: string@bins # e.g. `day09_const`
+] {
+    let bin = resolve-bin $bin
+    cd $ROOT
+    ^cargo build --quiet --release --lib
+    touch (bin-file $bin)
+    let elapsed = timeit { ^cargo build --quiet --release --bin $bin }
+    print $"($bin): built in ($elapsed | format duration sec)"
+}
