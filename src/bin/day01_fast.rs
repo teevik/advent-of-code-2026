@@ -1,5 +1,5 @@
-const ONE_COUNT: u16 = 1 << 10;
 const SLOTS: usize = 1 << 10;
+const ONE_COUNT: i16 = SLOTS as i16;
 
 /// `b"123\n"` to 123
 fn parse(&[a, b, c, _]: &[u8; 4]) -> u16 {
@@ -7,25 +7,26 @@ fn parse(&[a, b, c, _]: &[u8; 4]) -> u16 {
     digit(a) * 100 + digit(b) * 10 + digit(c)
 }
 
-fn solve(input: &str, step: u16) -> u32 {
+fn solve(input: &str, step: i16) -> u32 {
     let (lines, _) = input.as_bytes().as_chunks();
     let numbers: Vec<u16> = lines.iter().map(parse).collect();
 
     let mut keys: [u16; SLOTS] = std::array::from_fn(|number| number as u16);
     for number in numbers {
         let key = unsafe { keys.get_unchecked_mut(number as usize) };
-        *key = key.wrapping_add(step);
+        *key = key.wrapping_add_signed(step);
     }
 
-    let take_largest = |_| {
+    let mut product = 1;
+    for _ in 0..3 {
         // Find highest key, calculate number based on it
-        // key % ONE_COUNT = number
-        let number = keys.iter().copied().fold(0, u16::max) % ONE_COUNT;
+        // key % SLOTS = number
+        let number = keys.into_iter().fold(0, u16::max) as usize % SLOTS;
 
-        keys[number as usize] = 0;
-        number as u32
-    };
-    (0..3).map(take_largest).product()
+        keys[number] = 0;
+        product *= number as u32;
+    }
+    product
 }
 
 pub fn part1(input: &str) -> u32 {
@@ -34,7 +35,7 @@ pub fn part1(input: &str) -> u32 {
 
 pub fn part2(input: &str) -> u32 {
     // Higher occurences get lower value
-    solve(input, ONE_COUNT.wrapping_neg())
+    solve(input, -ONE_COUNT)
 }
 
 aoc::main!(part1, part2);
