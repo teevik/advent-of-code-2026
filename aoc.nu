@@ -2,7 +2,7 @@
 #
 #   aoc new 9            scaffold src/bin/day09.rs and fetch its input
 #   aoc new 9 const      scaffold src/bin/day09_const.rs (a second implementation)
-#   aoc run day09        run against the real input   (-e: example, -d: debug build,
+#   aoc run day09        run against the real input   (-e: example, -r: release build,
 #                        -w: rerun on every change in src/)
 #   aoc bench day09      time each part in-process
 #   aoc build-time day09_const
@@ -112,9 +112,9 @@ def ensure-example [day: int, --force] {
     $file
 }
 
-def cargo-run [bin: string, input: string, --debug, --bench] {
+def cargo-run [bin: string, input: string, --release, --bench] {
     cd $ROOT
-    let profile = if $debug { [] } else { [--release] }
+    let profile = if $release { [--release] } else { [] }
     let flags = if $bench { [--bench] } else { [] }
     ^cargo run ...$profile --bin $bin -- ...$flags $input
 }
@@ -153,18 +153,18 @@ export def "aoc fetch" [
     ensure-example $day --force=$force | ignore
 }
 
-# Run a day against its input.
+# Run a day against its input (debug build unless --release).
 export def "aoc run" [
     bin?: string@bins # e.g. `day09_const` or `9`
     --example (-e) # use the example input
-    --debug (-d) # debug build instead of release
+    --release (-r) # release build instead of debug
     --watch (-w) # rerun whenever a file in src/ changes
 ] {
     let bin = resolve-bin $bin
     let input = input-for $bin --example=$example
-    if not $watch { return (cargo-run $bin $input --debug=$debug) }
+    if not $watch { return (cargo-run $bin $input --release=$release) }
     # A failed build or a panic must not end the loop.
-    let rerun = {|| clear; try { cargo-run $bin $input --debug=$debug } catch { } }
+    let rerun = {|| clear; try { cargo-run $bin $input --release=$release } catch { } }
     do $rerun
     for _ in (watch ($ROOT | path join src) --glob=**/*.rs --quiet) { do $rerun }
 }
@@ -175,7 +175,7 @@ export def "aoc bench" [
     --example (-e) # use the example input
 ] {
     let bin = resolve-bin $bin
-    cargo-run $bin (input-for $bin --example=$example) --bench
+    cargo-run $bin (input-for $bin --example=$example) --release --bench
 }
 
 # Time a from-scratch release build of one day, with dependencies already built.
