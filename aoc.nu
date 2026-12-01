@@ -2,7 +2,8 @@
 #
 #   aoc new 9            scaffold src/bin/day09.rs and fetch its input
 #   aoc new 9 const      scaffold src/bin/day09_const.rs (a second implementation)
-#   aoc run day09        run against the real input   (-e: example, -d: debug build)
+#   aoc run day09        run against the real input   (-e: example, -d: debug build,
+#                        -w: rerun on every change in src/)
 #   aoc bench day09      time each part in-process
 #   aoc build-time day09_const
 #   aoc fetch 9          fetch input + example        (-f: refetch)
@@ -157,9 +158,15 @@ export def "aoc run" [
     bin?: string@bins # e.g. `day09_const` or `9`
     --example (-e) # use the example input
     --debug (-d) # debug build instead of release
+    --watch (-w) # rerun whenever a file in src/ changes
 ] {
     let bin = resolve-bin $bin
-    cargo-run $bin (input-for $bin --example=$example) --debug=$debug
+    let input = input-for $bin --example=$example
+    if not $watch { return (cargo-run $bin $input --debug=$debug) }
+    # A failed build or a panic must not end the loop.
+    let rerun = {|| clear; try { cargo-run $bin $input --debug=$debug } catch { } }
+    do $rerun
+    for _ in (watch ($ROOT | path join src) --glob=**/*.rs --quiet) { do $rerun }
 }
 
 # Time each part of a day in-process.
