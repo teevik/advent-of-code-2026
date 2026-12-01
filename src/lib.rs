@@ -5,6 +5,7 @@ use std::{
     fmt::Display,
     fs,
     hint::black_box,
+    io::Write,
     path::PathBuf,
     process,
     time::{Duration, Instant},
@@ -83,6 +84,11 @@ impl Runner {
             times[0],
             times[SAMPLES - 1],
         );
+        // `aoc bench --save` collects the medians through this file.
+        if let Some(path) = env::var_os("AOC_BENCH_OUT") {
+            let mut file = fs::File::options().append(true).create(true).open(path).unwrap();
+            writeln!(file, "{name} {}", times[SAMPLES / 2].as_nanos()).unwrap();
+        }
     }
 }
 

@@ -4,7 +4,7 @@
 #   aoc new 9 const      scaffold src/bin/day09_const.rs (a second implementation)
 #   aoc run day09        run against the real input   (-e: example, -r: release build,
 #                        -w: rerun on every change in src/)
-#   aoc bench day09      time each part in-process
+#   aoc bench day09      time each part in-process    (-s: save to the README table)
 #   aoc build-time day09_const
 #   aoc fetch 9          fetch input + example        (-f: refetch)
 #
@@ -123,6 +123,62 @@ def input-for [bin: string, --example] {
     if $example { ensure-example (day-of $bin) } else { ensure-input (day-of $bin) }
 }
 
+def fmt-ns [ns: int] {
+    if $ns < 1_000 {
+        $"($ns) ns"
+    } else if $ns < 1_000_000 {
+        $"($ns / 1_000 | math round --precision 1) µs"
+    } else if $ns < 1_000_000_000 {
+        $"($ns / 1_000_000 | math round --precision 2) ms"
+    } else {
+        $"($ns / 1_000_000_000 | math round --precision 2) s"
+    }
+}
+
+# The README block from bench.json: a row per day and a column per variant
+# (`day01` is `normal`, `day01_fast` is `fast`), each cell the time of all
+# parts together, plus a row of totals. The prose around it lives in README.md.
+def bench-report [data: record] {
+    let runs = $data | transpose bin run | each {|it|
+        let name = $it.bin | parse --regex '^day(?<day>\d+)_?(?<variant>.*)$' | first
+        {bin: $it.bin, day: $name.day, variant: $name.variant, time: ($it.run | values | math sum)}
+    }
+    let variants = $runs | get variant | uniq | sort
+    let cell = {|variant, days|
+        let times = $runs | where variant == $variant and day in $days | get time
+        if ($times | is-empty) { "-" } else { fmt-ns ($times | math sum) }
+    }
+    let days = $runs | get day | uniq | sort
+    let header = ["Day"] ++ ($variants | each {|variant| if $variant == "" { "normal" } else { $variant } })
+    # Each day's time links to its source file.
+    let rows = $days | each {|day|
+        [$day] ++ ($variants | each {|variant|
+            let run = $runs | where variant == $variant and day == $day
+            if ($run | is-empty) { "-" } else { $"[(fmt-ns $run.0.time)]\(src/bin/($run.0.bin).rs\)" }
+        })
+    }
+    let total = ["**Total**"] ++ ($variants | each {|variant| $"**(do $cell $variant $days)**" })
+    [$header (["---"] ++ ($variants | each { "---:" }))] ++ $rows ++ [$total]
+        | each {|row| $"| ($row | str join ' | ') |" }
+        | str join "\n"
+}
+
+# Replaces the block between the bench markers in README.md, adding it if absent.
+def write-readme [report: string] {
+    let start = "<!-- bench:start -->"
+    let end = "<!-- bench:end -->"
+    let block = $"($start)\n($report)\n($end)"
+    let file = $ROOT | path join README.md
+    let readme = if ($file | path exists) { open --raw $file } else { $"# Advent of Code ($YEAR)\n" }
+    if ($readme | str contains $start) and ($readme | str contains $end) {
+        let before = $readme | split row $start | first
+        let after = $readme | split row $end | last
+        $"($before)($block)($after)"
+    } else {
+        $"($readme | str trim --right)\n\n## Benchmarks\n\n($block)\n"
+    } | save --force $file
+}
+
 # Advent of Code helpers, see the subcommands.
 export def main [] {
     scope commands | where name starts-with "aoc " | select name description
@@ -173,9 +229,23 @@ export def "aoc run" [
 export def "aoc bench" [
     bin?: string@bins # e.g. `day09` or `9`
     --example (-e) # use the example input
+    --save (-s) # record the medians in bench.json and the README table
 ] {
     let bin = resolve-bin $bin
-    cargo-run $bin (input-for $bin --example=$example) --release --bench
+    let input = input-for $bin --example=$example
+    if not $save { return (cargo-run $bin $input --release --bench) }
+    if $example { error make --unspanned {msg: "--save records real-input timings, drop --example"} }
+    let out = mktemp --tmpdir aoc-bench.XXXXXX
+    with-env {AOC_BENCH_OUT: $out} { cargo-run $bin $input --release --bench }
+    let medians = open --raw $out | lines | parse "{part} {ns}"
+        | reduce --fold {} {|it, acc| $acc | upsert $it.part ($it.ns | into int) }
+    rm $out
+    let file = $ROOT | path join bench.json
+    let data = if ($file | path exists) { open $file } else { {} }
+    let data = $data | upsert $bin $medians | sort
+    $data | to json | save --force $file
+    write-readme (bench-report $data)
+    print "saved to bench.json and README.md"
 }
 
 # Time a from-scratch release build of one day, with dependencies already built.
