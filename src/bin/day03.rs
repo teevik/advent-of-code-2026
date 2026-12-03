@@ -1,93 +1,40 @@
-use std::collections::HashSet;
-
 use itertools::Itertools;
 
-#[derive(Debug, PartialEq, Eq, Hash)]
-struct Square {
-    x: usize,
-    y: usize,
-    size: usize,
-}
+fn count_squares(input: &str, tilted: bool) -> usize {
+    let grid = input.lines().map(|line| line.as_bytes()).collect_vec();
+    let grid_size = grid.len();
 
-pub fn part1(input: &str) -> usize {
-    // let lines = input.lines();
-    let width = input.lines().next().unwrap().len();
+    let is_tree = |x: usize, y: usize| grid[y][x] == b'#';
 
-    dbg!(width);
+    let mut count = 0;
 
-    let grid = input.as_bytes().chunks(width + 1).collect_vec();
-    let is_tree = |x: usize, y: usize| x < width && y < width && grid[y][x] == b'#';
+    for y in 0..grid_size {
+        for x in 0..grid_size {
+            for size in 1..grid_size - x.max(y) {
+                let tilts = if tilted { 0..size } else { 0..1 };
 
-    let mut squares = HashSet::new();
-
-    for y in 0..grid.len() {
-        for x in 0..width {
-            if !is_tree(x, y) {
-                continue;
-            }
-
-            for size in 1..width {
-                if is_tree(x + size, y) && is_tree(x, y + size) && is_tree(x + size, y + size) {
-                    squares.insert(Square { x, y, size });
-                }
-            }
-        }
-    }
-
-    dbg!(&squares, squares.len());
-
-    // let lines = lines.count();
-
-    squares.len()
-}
-
-#[derive(Debug, PartialEq, Eq, Hash)]
-struct Square2 {
-    x: i32,
-    y: i32,
-    size: i32,
-    rotation: i32,
-}
-
-pub fn part2(input: &str) -> usize {
-    // let lines = input.lines();
-    let width = input.lines().next().unwrap().len() as i32;
-
-    dbg!(width);
-
-    let grid = input.as_bytes().chunks(width as usize + 1).collect_vec();
-    let is_tree = |x: i32, y: i32| {
-        x >= 0 && y >= 0 && x < width && y < width && grid[y as usize][x as usize] == b'#'
-    };
-
-    let mut squares = HashSet::new();
-
-    for y in 0..width {
-        for x in 0..width {
-            for size in 1..width {
-                for rotation in 0..size {
-                    if is_tree(x + rotation, y)
-                        && is_tree(x + size, y + rotation)
-                        && is_tree(x, y + size - rotation)
-                        && is_tree(x + size - rotation, y + size)
+                for tilt in tilts {
+                    if is_tree(x + tilt, y)
+                        && is_tree(x + size, y + tilt)
+                        && is_tree(x + size - tilt, y + size)
+                        && is_tree(x, y + size - tilt)
                     {
-                        squares.insert(Square2 {
-                            x,
-                            y,
-                            size,
-                            rotation,
-                        });
+                        count += 1;
                     }
                 }
             }
         }
     }
 
-    dbg!(&squares, squares.len());
+    count
+}
 
-    // let lines = lines.count();
+pub fn part1(input: &str) -> usize {
+    count_squares(input, false)
+}
 
-    squares.len()
+pub fn part2(input: &str) -> usize {
+    count_squares(input, true)
 }
 
 aoc::main!(part1, part2);
