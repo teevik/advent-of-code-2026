@@ -1,38 +1,19 @@
 use itertools::Itertools;
 
-struct Counter {
-    value: usize,
-}
+const TRACK: [char; 6] = ['r', 'o', 'y', 'g', 'b', 'v'];
+const PART2_ORDER: &str = "rvbgyo";
 
-impl Counter {
-    fn peek(&self) -> char {
-        match self.value % 6 {
-            0 => 'r',
-            1 => 'o',
-            2 => 'y',
-            3 => 'g',
-            4 => 'b',
-            5 => 'v',
-            _ => unreachable!(),
+fn distance(waypoints: impl IntoIterator<Item = char>) -> usize {
+    let mut pos = 0;
+
+    for waypoint in waypoints {
+        pos += 1;
+        while TRACK[pos % TRACK.len()] != waypoint {
+            pos += 1;
         }
     }
 
-    fn next(&mut self) {
-        self.value += 1;
-    }
-}
-
-fn distance(input: impl IntoIterator<Item = char>) -> usize {
-    let mut pos = Counter { value: 0 };
-
-    for waypoint in input {
-        pos.next();
-        while pos.peek() != waypoint {
-            pos.next();
-        }
-    }
-
-    pos.value
+    pos
 }
 
 pub fn part1(input: &str) -> usize {
@@ -40,25 +21,10 @@ pub fn part1(input: &str) -> usize {
 }
 
 pub fn part2(input: &str) -> usize {
-    let mut program = input.trim().chars().collect_vec();
+    let mut waypoints = input.trim().chars().collect_vec();
+    waypoints.sort_unstable_by_key(|&c| PART2_ORDER.find(c).unwrap());
 
-    fn key(checkpoint: char) -> u8 {
-        match checkpoint {
-            'r' => 0,
-            'v' => 1,
-            'b' => 2,
-            'g' => 3,
-            'y' => 4,
-            'o' => 5,
-            _ => unreachable!(),
-        }
-    }
-
-    program.sort_unstable_by(|&a, &b| key(a).cmp(&key(b)));
-
-    dbg!(&program);
-
-    distance(program)
+    distance(waypoints)
 }
 
 aoc::main!(part1, part2);
