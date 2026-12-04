@@ -3,7 +3,7 @@
 #   aoc new 9            scaffold src/bin/day09.rs and fetch its input
 #   aoc new 9 const      scaffold src/bin/day09_const.rs (a second implementation)
 #   aoc run day09        run against the real input   (-e: example, -r: release build,
-#                        -w: rerun on every change in src/)
+#                        -p 2: only part 2, -w: rerun on every change in src/)
 #   aoc bench day09      time each part in-process    (-s: save to the README table)
 #   aoc build-time day09_const
 #   aoc fetch 9          fetch input + example        (-f: refetch)
@@ -112,10 +112,10 @@ def ensure-example [day: int, --force] {
     $file
 }
 
-def cargo-run [bin: string, input: string, --release, --bench] {
+def cargo-run [bin: string, input: string, --release, --bench, --part: int] {
     cd $ROOT
     let profile = if $release { [--release] } else { [] }
-    let flags = if $bench { [--bench] } else { [] }
+    let flags = (if $bench { [--bench] } else { [] }) ++ (if $part != null { [--part $part] } else { [] })
     ^cargo run ...$profile --bin $bin -- ...$flags $input
 }
 
@@ -214,13 +214,14 @@ export def "aoc run" [
     bin?: string@bins # e.g. `day09_const` or `9`
     --example (-e) # use the example input
     --release (-r) # release build instead of debug
+    --part (-p): int # run only this part, e.g. `2`
     --watch (-w) # rerun whenever a file in src/ changes
 ] {
     let bin = resolve-bin $bin
     let input = input-for $bin --example=$example
-    if not $watch { return (cargo-run $bin $input --release=$release) }
+    if not $watch { return (cargo-run $bin $input --release=$release --part=$part) }
     # A failed build or a panic must not end the loop.
-    let rerun = {|| clear; try { cargo-run $bin $input --release=$release } catch { } }
+    let rerun = {|| clear; try { cargo-run $bin $input --release=$release --part=$part } catch { } }
     do $rerun
     for _ in (watch ($ROOT | path join src) --glob=**/*.rs --quiet) { do $rerun }
 }

@@ -14,13 +14,19 @@ use std::{
 /// Generates `main` for a day that reads its input at runtime.
 ///
 /// Each part is a `fn(&str) -> impl Display`. The binary accepts an optional
-/// input path (default `inputs/NN.txt`, from the binary's name) and `--bench`.
+/// input path (default `inputs/NN.txt`, from the binary's name), `--bench`,
+/// and `--part N` to run only the Nth part (counting from 1).
 #[macro_export]
 macro_rules! main {
     ($($part:ident),+ $(,)?) => {
         fn main() {
-            let runner = $crate::Runner::from_args(env!("CARGO_BIN_NAME"));
-            $(runner.part(stringify!($part), $part);)+
+            let parts = [$(stringify!($part)),+];
+            let runner = $crate::Runner::from_args(env!("CARGO_BIN_NAME"), parts.len());
+            let mut index = 0;
+            $(
+                index += 1;
+                runner.part(index, stringify!($part), $part);
+            )+
         }
     };
 }
@@ -31,15 +37,31 @@ const SAMPLES: usize = 100;
 pub struct Runner {
     input: String,
     bench: bool,
+    /// Run only this part, 1-based.
+    only: Option<usize>,
 }
 
 impl Runner {
-    pub fn from_args(bin: &str) -> Self {
+    pub fn from_args(bin: &str, part_count: usize) -> Self {
         let mut bench = false;
+        let mut only = None;
         let mut path = None;
-        for arg in env::args().skip(1) {
+        let mut args = env::args().skip(1);
+        while let Some(arg) = args.next() {
             match arg.as_str() {
                 "--bench" => bench = true,
+                "--part" => {
+                    let value = args.next().unwrap_or_default();
+                    match value.parse() {
+                        Ok(n) if (1..=part_count).contains(&n) => only = Some(n),
+                        _ => {
+                            eprintln!(
+                                "--part takes a number from 1 to {part_count}, got {value:?}"
+                            );
+                            process::exit(1);
+                        }
+                    }
+                }
                 _ => path = Some(PathBuf::from(arg)),
             }
         }
@@ -48,10 +70,13 @@ impl Runner {
             eprintln!("cannot read {}: {err}", path.display());
             process::exit(1);
         });
-        Self { input, bench }
+        Self { input, bench, only }
     }
 
-    pub fn part<'a, D: Display>(&'a self, name: &str, part: impl Fn(&'a str) -> D) {
+    pub fn part<'a, D: Display>(&'a self, index: usize, name: &str, part: impl Fn(&'a str) -> D) {
+        if self.only.is_some_and(|only| only != index) {
+            return;
+        }
         let input = self.input.as_str();
         let start = Instant::now();
         let answer = part(input).to_string();
@@ -86,7 +111,11 @@ impl Runner {
         );
         // `aoc bench --save` collects the medians through this file.
         if let Some(path) = env::var_os("AOC_BENCH_OUT") {
-            let mut file = fs::File::options().append(true).create(true).open(path).unwrap();
+            let mut file = fs::File::options()
+                .append(true)
+                .create(true)
+                .open(path)
+                .unwrap();
             writeln!(file, "{name} {}", times[SAMPLES / 2].as_nanos()).unwrap();
         }
     }
