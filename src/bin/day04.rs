@@ -1,97 +1,32 @@
-use std::{cell::RefCell, rc::Rc};
-
 use itertools::Itertools;
 
-fn fulfills(barcode: &[u8], print: &[u8]) -> bool {
-    if print.is_empty() {
-        return false;
-    }
+fn print_fits(barcode: &[u8], len: usize) -> bool {
+    (0..len).all(|offset| {
+        barcode[offset..]
+            .iter()
+            .step_by(len)
+            .filter(|&&colour| colour != b'?')
+            .all_equal()
+    })
+}
 
-    barcode
-        .into_iter()
-        .zip(print.into_iter().cycle())
-        .all(|(&barcode, &print)| barcode == print || barcode == b'?')
+fn shortest_print(barcode: &[u8]) -> usize {
+    (1..=barcode.len())
+        .find(|&len| print_fits(barcode, len))
+        .unwrap_or(barcode.len())
 }
 
 pub fn part1(input: &str) -> usize {
-    dbg!(fulfills(b"o??v???y", b"ovyvo"));
-
-    fn search(barcode: &[u8], solution_so_far: &mut Vec<u8>, results: &mut Vec<Vec<u8>>) {
-        if fulfills(barcode, &solution_so_far) {
-            results.push((*solution_so_far).clone())
-        }
-
-        if solution_so_far.len() == barcode.len() {
-            return;
-        }
-
-        for &char in b"roygbv" {
-            solution_so_far.push(char);
-            search(barcode, solution_so_far, results);
-            solution_so_far.pop();
-        }
-    }
-
-    let mut instructions = 0;
-    for barcode in input.lines().map(|l| l.as_bytes()) {
-        // let barcode = b"rgbrgbrgbr";
-        let mut solution = Vec::new();
-        let mut results = Vec::new();
-        search(barcode, &mut solution, &mut results);
-
-        instructions += results
-            .into_iter()
-            .map(|solution| solution.len())
-            .min()
-            .unwrap();
-
-        // println!("solutions for {}:", String::from_utf8_lossy(barcode));
-        // for a in results {
-        //     println!("\t{}", String::from_utf8(a).unwrap());
-        // }
-    }
-
-    instructions
+    input
+        .lines()
+        .map(|barcode| shortest_print(barcode.as_bytes()))
+        .sum()
 }
 
 pub fn part2(input: &str) -> usize {
-    fn length_fulfills(barcode: &[u8], len: usize) -> bool {
-        (0..len).all(|slot| {
-            barcode[slot..]
-                .iter()
-                .step_by(len)
-                .filter(|&&c| c != b'?')
-                .all_equal()
-        })
-    }
-
     let barcode = input.lines().join("");
-    dbg!(&barcode);
-    let barcode = barcode.as_bytes();
 
-    (1..=barcode.len())
-        .find(|&len| length_fulfills(barcode, len))
-        .unwrap()
-
-    // let mut instructions = 0;
-
-    // let barcode = b"rgbrgbrgbr";
-    // let mut solution = Vec::new();
-    // let mut results = Vec::new();
-    //     search(barcode, &mut solution, &mut results);
-    //
-    //     instructions += results
-    //         .into_iter()
-    //         .map(|solution| solution.len())
-    //         .min()
-    //         .unwrap();
-
-    // println!("solutions for {}:", String::from_utf8_lossy(barcode));
-    // for a in results {
-    //     println!("\t{}", String::from_utf8(a).unwrap());
-    // }
-
-    // instructions
+    shortest_print(barcode.as_bytes())
 }
 
 aoc::main!(part1, part2);
