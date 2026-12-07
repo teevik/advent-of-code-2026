@@ -6,219 +6,121 @@ use nom::{
     branch::alt,
     bytes::complete::tag,
     character::complete::{alpha1, char, i32},
-    sequence::separated_pair,
+    sequence::{preceded, separated_pair},
 };
 use vek::Vec2;
 use z3::{Solver, ast::Real};
 
-fn coordinate(input: &str) -> IResult<&str, Vec2<i32>> {
-    separated_pair(i32, char(','), i32)
-        .map(|(x, y)| Vec2::new(x, y))
-        .parse(input)
-}
-
 #[derive(Debug, Clone, Copy)]
 enum Instruction<'a> {
-    At {
-        coordinate: Vec2<i32>,
-    },
-    Offset {
-        offset: Vec2<i32>,
-        offset_from: &'a str,
-    },
+    /// `A is at 10606,13707`
+    At(Vec2<i32>),
+    /// `B is +17,-161 from A`
+    Offset { offset: Vec2<i32>, from: &'a str },
+    /// `D is between E and B`
     Between(&'a str, &'a str),
 }
 
-pub fn part1(input: &str) -> String {
-    let instructions = input
+fn coordinate(input: &str) -> IResult<&str, Vec2<i32>> {
+    separated_pair(i32, char(','), i32)
+        .map(Vec2::from)
+        .parse(input)
+}
+
+fn instruction(input: &str) -> IResult<&str, Instruction<'_>> {
+    alt((
+        preceded(tag("at "), coordinate).map(Instruction::At),
+        preceded(
+            tag("between "),
+            separated_pair(alpha1, tag(" and "), alpha1),
+        )
+        .map(|(a, b)| Instruction::Between(a, b)),
+        separated_pair(coordinate, tag(" from "), alpha1)
+            .map(|(offset, from)| Instruction::Offset { offset, from }),
+    ))
+    .parse(input)
+}
+
+fn line(input: &str) -> IResult<&str, (&str, Instruction<'_>)> {
+    separated_pair(alpha1, tag(" is "), instruction).parse(input)
+}
+
+fn parse(input: &str) -> impl Iterator<Item = (&str, Instruction<'_>)> {
+    input
         .lines()
-        .map(|line| {
-            alt((
-                (
-                    //A is at 10606,13707
-                    alpha1,
-                    tag(" is at "),
-                    coordinate,
-                )
-                    .map(|(location, _, coordinate)| (location, Instruction::At { coordinate })),
-                (alpha1, tag(" is "), coordinate, tag(" from "), alpha1).map(
-                    |(location, _, offset, _, offset_from)| {
-                        (
-                            location,
-                            Instruction::Offset {
-                                offset,
-                                offset_from,
-                            },
-                        )
-                    },
-                ),
-                (alpha1, tag(" is between "), alpha1, tag(" and "), alpha1)
-                    .map(|(location, _, a, _, b)| (location, Instruction::Between(a, b))),
-            ))
-            .parse(line)
-            .unwrap()
-            .1
-        })
-        .collect::<HashMap<_, _>>();
+        .map(|l| line(l).expect("malformed instruction").1)
+}
 
-    let mut found = HashMap::new();
+/// Resolves locations by following their instructions, memoizing as it goes.
+struct Resolver<'a> {
+    instructions: HashMap<&'a str, Instruction<'a>>,
+    positions: HashMap<&'a str, Vec2<i32>>,
+}
 
-    fn evaluate(
-        location: &str,
-        instructions: &HashMap<&str, Instruction>,
-        found: &mut HashMap<&str, Vec2<i32>>,
-    ) -> Vec2<i32> {
-        if let Some(&coordinate) = found.get(&location) {
-            return coordinate;
+impl<'a> Resolver<'a> {
+    fn position(&mut self, location: &'a str) -> Vec2<i32> {
+        if let Some(&position) = self.positions.get(location) {
+            return position;
         }
 
-        let instruction = *instructions.get(&location).unwrap();
+        let position = match self.instructions[location] {
+            Instruction::At(position) => position,
+            Instruction::Offset { offset, from } => self.position(from) + offset,
+            Instruction::Between(a, b) => (self.position(a) + self.position(b)) / 2,
+        };
 
-        match instruction {
-            Instruction::At { coordinate } => coordinate,
-            Instruction::Offset {
-                offset,
-                offset_from,
-            } => evaluate(offset_from, instructions, found) + offset,
-            Instruction::Between(a, b) => {
-                (evaluate(a, instructions, found) + evaluate(b, instructions, found)) / 2
-            }
-        }
+        self.positions.insert(location, position);
+        position
     }
+}
 
-    let Vec2 { x, y } = evaluate("SHOVEL", &instructions, &mut found);
+pub fn part1(input: &str) -> String {
+    let mut resolver = Resolver {
+        instructions: parse(input).collect(),
+        positions: HashMap::new(),
+    };
 
+    let Vec2 { x, y } = resolver.position("SHOVEL");
     format!("{x},{y}")
 }
 
-pub fn part2(input: &str) -> String {
-    let instructions = input
-        .lines()
-        .map(|line| {
-            alt((
-                (
-                    //A is at 10606,13707
-                    alpha1,
-                    tag(" is at "),
-                    coordinate,
-                )
-                    .map(|(location, _, coordinate)| (location, Instruction::At { coordinate })),
-                (alpha1, tag(" is "), coordinate, tag(" from "), alpha1).map(
-                    |(location, _, offset, _, offset_from)| {
-                        (
-                            location,
-                            Instruction::Offset {
-                                offset,
-                                offset_from,
-                            },
-                        )
-                    },
-                ),
-                (alpha1, tag(" is between "), alpha1, tag(" and "), alpha1)
-                    .map(|(location, _, a, _, b)| (location, Instruction::Between(a, b))),
-            ))
-            .parse(line)
-            .unwrap()
-            .1
-        })
-        .collect_vec();
+fn real(n: i32) -> Real {
+    Real::from_rational(n.into(), 1)
+}
 
-    let solve_for = |axis: usize| {
-        let mut solver = Solver::new();
+/// Some locations are only known as the endpoint of a `between`, so instead of
+/// following instructions forward we treat every instruction as an equation
+/// and let z3 solve the system, one axis at a time. Midpoints can be
+/// fractional, so this works over the reals.
+pub fn part2(input: &str) -> String {
+    let instructions = parse(input).collect_vec();
+
+    let solve_axis = |axis: usize| {
+        let solver = Solver::new();
 
         for &(location, instruction) in &instructions {
-            match instruction {
-                Instruction::At { coordinate } => solver.assert(
-                    Real::new_const(location).eq(Real::from_rational(coordinate[axis] as i64, 1)),
-                ),
+            let location = Real::new_const(location);
 
-                Instruction::Offset {
-                    offset,
-                    offset_from,
-                } => {
-                    solver
-                        .assert(Real::new_const(location).eq(Real::new_const(offset_from)
-                            + Real::from_rational(offset[axis] as i64, 1)))
+            solver.assert(match instruction {
+                Instruction::At(position) => location.eq(real(position[axis])),
+                Instruction::Offset { offset, from } => {
+                    location.eq(Real::new_const(from) + real(offset[axis]))
                 }
-                Instruction::Between(a, b) => solver.assert(
-                    Real::new_const(a)
-                        .eq(Real::from_rational(2, 1) * Real::new_const(location)
-                            - Real::new_const(b)),
-                ),
-            }
+                Instruction::Between(a, b) => {
+                    location.eq((Real::new_const(a) + Real::new_const(b)) / real(2))
+                }
+            });
         }
 
-        let a = solver
-            .into_solutions(Real::new_const("X"), false)
-            .next()
-            .unwrap();
-        dbg!(a);
+        let (numerator, denominator) = solver
+            .check_and_get_model(Real::new_const("X"), false)
+            .and_then(|x| x.as_rational())
+            .expect("no solution for X");
+        assert_eq!(denominator, 1, "X is not on an integer coordinate");
+        numerator
     };
 
-    let x = solve_for(0);
-    let y = solve_for(1);
-
-    "".to_owned()
-
-    //     let mut opposites = HashMap::new();
-    //
-    //     for (&location, instruction) in &instructions {
-    //         match instruction {
-    //             Instruction::At { coordinate } => {}
-    //             Instruction::Offset {
-    //                 offset,
-    //                 offset_from,
-    //             } => {}
-    //             &Instruction::Between(a, b) => {
-    //                 opposites.insert(a, (location, b));
-    //                 opposites.insert(b, (location, a));
-    //             }
-    //         }
-    //     }
-    //
-    //     // todo: opposite of offsets
-    //
-    //     let mut found = HashMap::new();
-    //
-    //     fn evaluate(
-    //         location: &str,
-    //         instructions: &HashMap<&str, Instruction>,
-    //         opposites: &HashMap<&str, (&str, &str)>,
-    //         found: &mut HashMap<&str, Vec2<i32>>,
-    //     ) -> Vec2<i32> {
-    //         if let Some(&coordinate) = found.get(&location) {
-    //             return coordinate;
-    //         }
-    //
-    //         dbg!(location);
-    //         if let Some(&instruction) = instructions.get(&location) {
-    //             match instruction {
-    //                 Instruction::At { coordinate } => coordinate,
-    //                 Instruction::Offset {
-    //                     offset,
-    //                     offset_from,
-    //                 } => evaluate(offset_from, instructions, opposites, found) + offset,
-    //                 Instruction::Between(a, b) => {
-    //                     (evaluate(a, instructions, opposites, found)
-    //                         + evaluate(b, instructions, opposites, found))
-    //                         / 2
-    //                 }
-    //             }
-    //         } else {
-    //             // extrapolate from midpoint and other side
-    //
-    //             let &(mid, other) = opposites.get(&location).unwrap();
-    //             // a = 2*location - b
-    //             // b = 2*location - a
-    //
-    //             2 * evaluate(mid, instructions, opposites, found)
-    //                 - evaluate(other, instructions, opposites, found)
-    //         }
-    //     }
-    //
-    //     let Vec2 { x, y } = evaluate("X", &instructions, &opposites, &mut found);
-    //
-    //     format!("{x},{y}")
+    format!("{},{}", solve_axis(0), solve_axis(1))
 }
 
 aoc::main!(part1, part2);
